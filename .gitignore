@@ -39,3 +39,13 @@ AKIA*.txt
 
 # Helm packages
 *.tgz
+
+# Additional Terraform exclusions
+*.tfvars
+*.tfvars.json
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json

@@ -1,0 +1,69 @@
+
+name: GHS AWS Terraform CI
+
+on:
+  push:
+    branches:
+      - feature/aws-terraform-foundation
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ghs-aws-terraform-dev
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  TF_IN_AUTOMATION: true
+
+jobs:
+  terraform:
+    name: Terraform Validate and Plan
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Download the repository code
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Install Terraform
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      # 3. Check Terraform formatting
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive terraform
+
+      # 4. Authenticate to AWS using GitHub OIDC
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::979613956080:role/ghs-github-actions-terraform
+          aws-region: ap-south-1
+          role-session-name: GHS-GitHubActions-Terraform
+
+      # 5. Verify the AWS identity
+      - name: Verify AWS Identity
+        run: aws sts get-caller-identity
+
+      # 6. Initialize Terraform and connect to S3 backend
+      - name: Terraform Init
+        working-directory: terraform/environments/dev
+        run: terraform init -input=false
+
+      # 7. Validate Terraform configuration
+      - name: Terraform Validate
+        working-directory: terraform/environments/dev
+        run: terraform validate
+
+      # 8. Generate infrastructure execution plan
+      - name: Terraform Plan
+        working-directory: terraform/environments/dev
+        run: terraform plan -input=false -no-color
+
