@@ -111,6 +111,7 @@
       "Effect": "Allow",
       "Action": [
         "ecr:DescribeRepositories",
+        "ecr:ListTagsForResource",
         "ecr:BatchCheckLayerAvailability",
         "ecr:InitiateLayerUpload",
         "ecr:UploadLayerPart",
