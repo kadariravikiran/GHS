@@ -63,7 +63,8 @@
         "iam:UntagRole",
         "iam:AttachRolePolicy",
         "iam:DetachRolePolicy",
-        "iam:ListAttachedRolePolicies"
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRolePolicies"
       ],
       "Resource": "arn:aws:iam::979613956080:role/ghs-dev-ec2-ssm-role"
     },
@@ -96,10 +97,27 @@
       "Effect": "Allow",
       "Action": [
         "iam:ListInstanceProfilesForRole",
-        "iam:ListAttachedRolePolicies",
-        "iam:ListRolePolicies"
+        "iam:ListAttachedRolePolicies"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "ECRAuthentication",
+      "Effect": "Allow",
+      "Action": "ecr:GetAuthorizationToken",
+      "Resource": "*"
+    },
+    {
+      "Sid": "GHSECRPushImages",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:InitiateLayerUpload",
+        "ecr:UploadLayerPart",
+        "ecr:CompleteLayerUpload",
+        "ecr:PutImage"
+      ],
+      "Resource": "arn:aws:ecr:ap-south-1:979613956080:repository/ghs-*"
     }
   ]
 }

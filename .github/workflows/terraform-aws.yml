@@ -30,6 +30,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+     # Validate IAM policy JSON
+      - name: Validate IAM Policy JSON
+        run: |
+          jq empty terraform/bootstrap/github-actions-terraform-policy.json
+          echo "IAM policy JSON validation successful"
+
       # 2. Install Terraform
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -66,4 +72,5 @@ jobs:
       - name: Terraform Plan
         working-directory: terraform/environments/dev
         run: terraform plan -input=false -no-color
+
 

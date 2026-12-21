@@ -171,7 +171,7 @@ resource "aws_security_group" "ghs_ec2_sg" {
 # --------------------------------------------------
 
 resource "aws_instance" "ghs_server" {
-  ami                    = data.aws_ami.ubuntu.id
+  ami                    = "ami-07a348a62693d5f3f"
   instance_type          = "m7i-flex.large"
   subnet_id              = data.aws_subnet.selected.id
   vpc_security_group_ids = [aws_security_group.ghs_ec2_sg.id]
@@ -231,5 +231,61 @@ output "ghs_public_ip" {
 output "ghs_instance_type" {
   description = "GHS EC2 instance type"
   value       = aws_instance.ghs_server.instance_type
+}
+
+# --------------------------------------------------
+# AMAZON ECR - GHS APPLICATION IMAGES
+# --------------------------------------------------
+
+locals {
+  ghs_ecr_repositories = toset([
+    "ghs-frontend",
+    "ghs-auth-service",
+    "ghs-student-service",
+    "ghs-teacher-service",
+    "ghs-attendance-service",
+    "ghs-exam-service",
+    "ghs-fee-service",
+    "ghs-gallery-service",
+    "ghs-announcement-service",
+    "ghs-homework-service",
+    "ghs-notification-service"
+  ])
+}
+
+resource "aws_ecr_repository" "ghs" {
+  for_each = local.ghs_ecr_repositories
+
+  name                 = each.value
+  image_tag_mutability = "IMMUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  encryption_configuration {
+    encryption_type = "AES256"
+  }
+
+  tags = {
+    Project     = "GHS"
+    Environment = "dev"
+    ManagedBy   = "Terraform"
+  }
+}
+
+# Allow EC2 to authenticate and pull images from ECR
+resource "aws_iam_role_policy_attachment" "ec2_ecr_read_only" {
+  role       = aws_iam_role.ec2_ssm_role.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
+}
+
+# Display ECR repository URLs
+output "ghs_ecr_repository_urls" {
+  description = "ECR repository URLs for GHS services"
+  value = {
+    for name, repository in aws_ecr_repository.ghs :
+    name => repository.repository_url
+  }
 }
 
