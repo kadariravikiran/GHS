@@ -1,4 +1,3 @@
-
 {
   "Version": "2012-10-17",
   "Statement": [
@@ -111,6 +110,7 @@
       "Sid": "GHSECRPushImages",
       "Effect": "Allow",
       "Action": [
+        "ecr:DescribeRepositories",
         "ecr:BatchCheckLayerAvailability",
         "ecr:InitiateLayerUpload",
         "ecr:UploadLayerPart",
