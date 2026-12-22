@@ -4,23 +4,55 @@ name: GHS
 on:
   push:
     branches:
+      - main
       - dev
       - qa
       - production
+      - feature/aws-terraform-foundation
 
   pull_request:
     branches:
+      - main
       - dev
       - qa
       - production
 
 jobs:
 
-  # =====================================
-  # BACKEND CI - MATRIX STRATEGY
-  # =====================================
+  # ==========================================
+  # JOB 0: WORKFLOW VALIDATION
+  # ==========================================
+
+  workflow-validation:
+    name: Validate GitHub Actions workflow
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install actionlint
+        run: |
+          ACTIONLINT_VERSION="1.7.7"
+
+          curl -sSfL \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            -o actionlint.tar.gz
+
+          tar -xzf actionlint.tar.gz actionlint
+
+          sudo install -m 0755 actionlint /usr/local/bin/actionlint
+
+      - name: Validate workflow files
+        run: |
+          actionlint .github/workflows/ci.yml
+
+  # ==========================================
+  # JOB 1: BACKEND CI
+  # ==========================================
 
   backend-ci:
+    name: Backend CI - ${{ matrix.service }}
     runs-on: ubuntu-latest
 
     strategy:
@@ -48,7 +80,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           java-version: '17'
-          distribution: 'temurin'
+          distribution: temurin
           cache: maven
 
       - name: Test microservice
@@ -68,11 +100,12 @@ jobs:
           path: backend/${{ matrix.service }}/target/*.jar
           if-no-files-found: error
 
-  # =====================================
-  # FRONTEND CI
-  # =====================================
+  # ==========================================
+  # JOB 2: FRONTEND CI
+  # ==========================================
 
   frontend-ci:
+    name: Frontend CI
     runs-on: ubuntu-latest
 
     steps:
@@ -101,15 +134,21 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist/
+          if-no-files-found: error
 
-  # =====================================
-  # BUILD AND PUSH DOCKER IMAGES
-  # =====================================
+  # ==========================================
+  # JOB 3: BUILD AND PUSH TO AWS ECR
+  # ==========================================
 
-  build-and-push:
-    if: github.event_name == 'push'
+  build-and-push-aws:
+    name: Build and Push Images to AWS ECR
+
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/feature/aws-terraform-foundation'
 
     needs:
+      - workflow-validation
       - backend-ci
       - frontend-ci
 
@@ -119,9 +158,23 @@ jobs:
       contents: read
       id-token: write
 
+    env:
+      AWS_REGION: ap-south-1
+      AWS_ACCOUNT_ID: '979613956080'
+      ECR_REGISTRY: 979613956080.dkr.ecr.ap-south-1.amazonaws.com
+
     steps:
+
+      # --------------------------------------
+      # CHECKOUT
+      # --------------------------------------
+
       - name: Checkout code
         uses: actions/checkout@v4
+
+      # --------------------------------------
+      # DOWNLOAD BACKEND ARTIFACTS
+      # --------------------------------------
 
       - name: Download backend artifacts
         uses: actions/download-artifact@v4
@@ -130,17 +183,36 @@ jobs:
           path: backend-artifacts
 
       - name: Restore backend JAR files
+        shell: bash
         run: |
-          for service in backend/*-service; do
-            service_name=$(basename "$service")
-            artifact_dir="backend-artifacts/backend-${service_name}"
+          services=(
+            announcement-service
+            attendance-service
+            auth-service
+            exam-service
+            fee-service
+            gallery-service
+            homework-service
+            notification-service
+            student-service
+            teacher-service
+          )
 
-            mkdir -p "$service/target"
+          for service in "${services[@]}"; do
 
-            echo "Restoring JAR for $service_name"
+            artifact_dir="backend-artifacts/backend-${service}"
 
-            cp "$artifact_dir/"*.jar "$service/target/"
+            mkdir -p "backend/${service}/target"
+
+            echo "Restoring JAR for ${service}"
+
+            cp "${artifact_dir}/"*.jar "backend/${service}/target/"
+
           done
+
+      # --------------------------------------
+      # DOWNLOAD FRONTEND ARTIFACTS
+      # --------------------------------------
 
       - name: Download frontend build artifacts
         uses: actions/download-artifact@v4
@@ -148,100 +220,119 @@ jobs:
           name: frontend-dist
           path: frontend/dist
 
-      - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+      # --------------------------------------
+      # AWS OIDC AUTHENTICATION
+      # --------------------------------------
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          workload_identity_provider: 'projects/887456464145/locations/global/workloadIdentityPools/ghs-pool/providers/githubactions'
-          service_account: 'ghs-github-actions@project-b1401e3c-6c22-44e2-ba6.iam.gserviceaccount.com'
+          role-to-assume: arn:aws:iam::979613956080:role/ghs-github-actions-terraform
+          aws-region: ap-south-1
+          role-session-name: GitHubActionsGHS
 
-      - name: Authenticate Docker to Artifact Registry
-        run: gcloud auth configure-docker asia-south1-docker.pkg.dev --quiet
-
-      - name: Build backend Docker images
+      - name: Verify AWS identity
         run: |
-          for service in backend/*-service; do
-            echo "Building Docker image for $service"
+          aws sts get-caller-identity
+
+      # --------------------------------------
+      # ECR AUTHENTICATION
+      # --------------------------------------
+
+      - name: Authenticate Docker to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # --------------------------------------
+      # BUILD AND PUSH BACKEND IMAGES
+      # --------------------------------------
+
+      - name: Build and push backend Docker images
+        shell: bash
+        run: |
+          services=(
+            announcement-service
+            attendance-service
+            auth-service
+            exam-service
+            fee-service
+            gallery-service
+            homework-service
+            notification-service
+            student-service
+            teacher-service
+          )
+
+          for service in "${services[@]}"; do
+
+            repository="ghs-${service}"
+
+            image="${ECR_REGISTRY}/${repository}:${GITHUB_SHA}"
+
+            echo "======================================"
+            echo "Building ${service}"
+            echo "Image: ${image}"
+            echo "======================================"
 
             docker build \
-              -t "asia-south1-docker.pkg.dev/project-b1401e3c-6c22-44e2-ba6/ghs-repo/$(basename "$service"):${{ github.sha }}" \
-              "$service"
+              -t "${image}" \
+              "backend/${service}"
+
+            echo "Pushing ${image}"
+
+            docker push "${image}"
+
           done
 
-      - name: Build frontend Docker image
+      # --------------------------------------
+      # BUILD AND PUSH FRONTEND IMAGE
+      # --------------------------------------
+
+      - name: Build and push frontend Docker image
+        shell: bash
         run: |
+
+          repository="ghs-frontend"
+
+          image="${ECR_REGISTRY}/${repository}:${GITHUB_SHA}"
+
+          echo "Building frontend image: ${image}"
+
           docker build \
-            -t "asia-south1-docker.pkg.dev/project-b1401e3c-6c22-44e2-ba6/ghs-repo/frontend:${{ github.sha }}" \
+            -t "${image}" \
             frontend
 
-      - name: Push backend Docker images
-        run: |
-          for service in backend/*-service; do
-            IMAGE="asia-south1-docker.pkg.dev/project-b1401e3c-6c22-44e2-ba6/ghs-repo/$(basename "$service"):${{ github.sha }}"
+          echo "Pushing frontend image"
 
-            echo "Pushing $IMAGE"
-            docker push "$IMAGE"
+          docker push "${image}"
+
+      # --------------------------------------
+      # DISPLAY IMAGE REFERENCES
+      # --------------------------------------
+
+      - name: Display pushed image references
+        shell: bash
+        run: |
+
+          services=(
+            announcement-service
+            attendance-service
+            auth-service
+            exam-service
+            fee-service
+            gallery-service
+            homework-service
+            notification-service
+            student-service
+            teacher-service
+          )
+
+          echo "======================================"
+          echo "SUCCESSFULLY PUSHED IMAGE REFERENCES"
+          echo "======================================"
+
+          echo "${ECR_REGISTRY}/ghs-frontend:${GITHUB_SHA}"
+
+          for service in "${services[@]}"; do
+            echo "${ECR_REGISTRY}/ghs-${service}:${GITHUB_SHA}"
           done
-
-      - name: Push frontend Docker image
-        run: |
-          IMAGE="asia-south1-docker.pkg.dev/project-b1401e3c-6c22-44e2-ba6/ghs-repo/frontend:${{ github.sha }}"
-
-          echo "Pushing $IMAGE"
-          docker push "$IMAGE"
-
-  # =====================================
-  # UPDATE HELM IMAGE TAGS
-  # =====================================
-
-  update-image-tags:
-    if: github.event_name == 'push'
-
-    needs:
-      - build-and-push
-
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: write
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Update backend Helm image tags
-        run: |
-          for file in helm/backend/values/*.yaml; do
-            sed -i 's/^  tag: .*/  tag: "${{ github.sha }}"/' "$file"
-            echo "Updated $file"
-          done
-
-      - name: Update frontend Helm image tag
-        run: |
-          sed -i 's/^  tag: .*/  tag: "${{ github.sha }}"/' \
-            helm/ghs-frontend/values.yaml
-
-      - name: Verify updated image tags
-        run: |
-          echo "Backend image tags:"
-          grep -Hn '^[[:space:]]*tag:' helm/backend/values/*.yaml
-
-          echo "Frontend image tag:"
-          grep -n '^[[:space:]]*tag:' helm/ghs-frontend/values.yaml
-
-      - name: Configure Git
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-      - name: Commit updated Helm values
-        run: |
-          git add helm/backend/values/*.yaml helm/ghs-frontend/values.yaml
-
-          if git diff --cached --quiet; then
-            echo "No image tag changes to commit"
-            exit 0
-          fi
-
-          git commit -m "chore: update Helm image tags to ${{ github.sha }} [skip ci]"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
 
